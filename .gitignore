@@ -1,0 +1,56 @@
+# Unreal Engine and plugin-generated directories
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+.vscode/
+.idea/
+.vsconfig.user
+
+# Generated solutions and per-user IDE files
+*.sln
+*.slnx
+*.suo
+*.VC.db
+*.VC.opendb
+*.sdf
+*.opensdf
+*.user
+*.userprefs
+*.xcodeproj/
+*.xcworkspace/
+
+# Build intermediates, debug data and temporary files
+*.pdb
+*.obj.tmp
+*.pch
+*.ipch
+*.ilk
+*.exp
+*.tlog
+*.log
+*.tmp
+*.temp
+*.dmp
+*.bak
+*~
+.DS_Store
+Thumbs.db
+/Build/*/FileOpenOrder/*.log
+/Build/Receipts/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.keystore
+*.key
+*.pem
+
+# Keep project metadata, source, content and required Build/Plugins files.
+!/.gitignore
+!/.gitattributes
+!/*.uproject
