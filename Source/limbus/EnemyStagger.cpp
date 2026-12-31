@@ -32,30 +32,60 @@ float UEnemyStagger::RemainingFraction() const
 	return Active() ? (Ends-GetWorld()->GetTimeSeconds())/(Ends-Started) : 0.f;
 }
 
-void UEnemyStagger::RecordDamage(float Value, bool bEnhanced)
+void UEnemyStagger::RecordDamage(float Value, bool bEnhanced,EWeaponContact Type)
 {
-	const double Now = GetWorld()->GetTimeSeconds();
-	Numbers.RemoveAll([Now](const FEnemyDamageNumber& N){ return Now-N.Start>=.72; });
-	if (Numbers.Num()>=6) Numbers.RemoveAt(0);
-	Numbers.Add({Now,Value,bEnhanced});
+	FCombatNumber::Add(Numbers,GetWorld()->GetTimeSeconds(),Value,bEnhanced,Type);
 	if (HitSound) UGameplayStatics::PlaySoundAtLocation(this,HitSound,GetOwner()->GetActorLocation());
 }
 
-bool UEnemyStagger::Crossed(float Previous,float Current,float Maximum,AActor* Source)
+float UEnemyStagger::Ratio(int32 Index,float Maximum) const
 {
-	if (!bEnabled || Current<=0 || Current>=Previous || Maximum<=0) return false;
+	return FMath::Clamp(Thresholds[Index]+(Raises.FindRef(Index)+TemporaryRaises.FindRef(Index))/FMath::Max(1.f,Maximum),0.f,1.f);
+}
+
+void UEnemyStagger::ClearTestRaise(USkeletalMeshComponent* Mesh)
+{
+	TemporaryRaises.Reset();
+	for (int32 I : TestConsumed) Consumed.Remove(I);
+	TestConsumed.Reset();
+	if (bTestBreak) Release(Mesh);
+}
+
+int32 UEnemyStagger::NextLine() const
+{
+	int32 Best=INDEX_NONE;
+	for (int32 I=0;I<Thresholds.Num();++I)
+		if (Available(I) && Thresholds[I]>0 && (Best<0 || Thresholds[I]>Thresholds[Best])) Best=I;
+	return Best;
+}
+
+bool UEnemyStagger::Crossed(float Previous,float Current,float Maximum,AActor* Source,float Raise,bool bTest)
+{
+	if (!bEnabled || Current<=0 || (Current>=Previous && Raise<=0) || Maximum<=0) return false;
+	const int32 Next=NextLine();
+	if (Raise>0 && Next!=INDEX_NONE)
+	{
+		float& Height=(bTest ? TemporaryRaises : Raises).FindOrAdd(Next);
+		Height=FMath::Min(Maximum,Height+Raise);
+	}
+	bool bRaisedBreak=false;
 	float Highest = 0;
 	for (int32 I=0; I<Thresholds.Num(); ++I)
 	{
-		const float Ratio = FMath::Clamp(Thresholds[I],0.f,1.f);
-		const float Boundary = Maximum*Ratio;
-		if (Available(I) && Previous>=Boundary && Current<Boundary)
+		const float Line = Ratio(I,Maximum);
+		const float Boundary = Maximum*Line;
+		const float Original=Maximum*Thresholds[I];
+		const bool Natural=Previous>=Original && Current<=Original && Previous>Current;
+		if (Natural && TestConsumed.Remove(I)) continue;
+		if (Available(I) && ((Raises.Contains(I) || TemporaryRaises.Contains(I)) ? Current<=Boundary : Natural))
 		{
+			if (!Natural && TemporaryRaises.Contains(I) && Current>Original+Raises.FindRef(I)) { TestConsumed.Add(I); bRaisedBreak=true; }
 			Consumed.Add(I);
-			Highest = FMath::Max(Highest,Ratio);
+			Highest = FMath::Max(Highest,Line);
 		}
 	}
 	if (Highest<=0 || Active()) return false;
+	bTestBreak=bRaisedBreak;
 	BrokenRatio = Highest;
 	Started = GetWorld()->GetTimeSeconds();
 	Ends = Started+FMath::Max(.01f,Duration);
@@ -90,7 +120,8 @@ void UEnemyStagger::UpdatePose(USkeletalMeshComponent* Mesh,float ClipLength)
 
 void UEnemyStagger::Release(USkeletalMeshComponent* Mesh)
 {
-	if (bHeld) Mesh->SetPlayRate(1.f);
+	if (bHeld && Mesh) Mesh->SetPlayRate(1.f);
+	bTestBreak=false;
 	bHeld = false;
 	Started = Ends = -1;
 	if (IsValid(Burst)) Burst->DeactivateImmediate();
@@ -100,6 +131,8 @@ void UEnemyStagger::Release(USkeletalMeshComponent* Mesh)
 void UEnemyStagger::ResetLife(USkeletalMeshComponent* Mesh)
 {
 	Release(Mesh);
+	ClearTestRaise(Mesh);
+	Raises.Reset();
 	Consumed.Reset();
 	Numbers.Reset();
 }

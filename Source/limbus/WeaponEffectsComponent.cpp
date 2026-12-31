@@ -105,7 +105,8 @@ void UWeaponEffectsComponent::Impact(const FStrikeStyle& Style, FVector Point, F
 	if (!Canvas || !bEnableImpact) return;
 	if (!Direction.Normalize()) Direction = GetOwner()->GetActorForwardVector();
 	if (Bursts.Num() >= 8) Bursts.RemoveAt(0,1,EAllowShrinking::No);
-	Bursts.Add(FBurst{Point,Direction,GetWorld()->GetTimeSeconds(),Style.Contact,
+	const auto Visual = Style.ImpactVisualOverride==EWeaponContact::None ? Style.Contact : Style.ImpactVisualOverride;
+	Bursts.Add(FBurst{Point,Direction,GetWorld()->GetTimeSeconds(),Visual,
 		Style.Scale * ImpactScale * (bHeavy ? HeavyScale : 1.f),++Seed});
 	SetComponentTickEnabled(true);
 }
@@ -246,7 +247,7 @@ void UWeaponEffectsComponent::TickComponent(float Delta, ELevelTick Type, FActor
 	if (!bEnableTrail || Now-LastSample > Delta*1.5f) EndSwing();
 	History.RemoveAll([&](const FSlice& V) { return !bEnableTrail || Now-V.Stamp >= TrailLife; });
 	Bursts.RemoveAll([&](const FBurst& V) { return !bEnableImpact || Now-V.Stamp >= FMath::Max(ImpactLife,FlashLife); });
-	if (History.IsEmpty() && Bursts.IsEmpty() && !bDrinking && !bHealing && !bRage)
+	if (Effects.IsEmpty() && History.IsEmpty() && Bursts.IsEmpty() && !bDrinking && !bHealing && !bRage)
 	{
 		EndSwing();
 		Canvas->SetVisibility(false);
@@ -259,6 +260,7 @@ void UWeaponEffectsComponent::TickComponent(float Delta, ELevelTick Type, FActor
 	Colors.Reset();
 	DrawTrail(Now);
 	const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this,0);
+	if (!Effects.IsEmpty()) DrawKeywords(Now,Camera ? Camera->GetCameraLocation() : Origin+FVector(100,0,0));
 	if (Camera && (bDrinking || bHealing || bRage)) DrawSkills(Now,Camera->GetCameraLocation());
 	if (Camera)
 		for (const FBurst& V : Bursts) DrawBurst(V,Now,Camera->GetCameraLocation());

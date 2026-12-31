@@ -1,6 +1,9 @@
 #include "TrainingDummy.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/TextRenderComponent.h"
+#include "CombatAudio.h"
+#include "CombatKeywords.h"
+#include "EnemyStagger.h"
+#include "WeaponEffectsComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/ConstructorHelpers.h"
@@ -31,15 +34,13 @@ ATrainingDummy::ATrainingDummy()
 	Part(TEXT("Torso"), Cylinder.Object, {0,0,105}, {.52,.52,.86});
 	Part(TEXT("Arms"), Cylinder.Object, {0,0,130}, {.16,.16,1.24}, FRotator(0,0,90));
 	Part(TEXT("Head"), Ball.Object, {0,0,166}, {.38,.38,.42});
-	Part(TEXT("Target"), Cylinder.Object, {-25,0,110}, {.38,.38,.065}, FRotator(90,0,0));
-	Part(TEXT("Ring"), Cylinder.Object, {-29,0,110}, {.26,.26,.03}, FRotator(90,0,0));
-	Part(TEXT("Center"), Cylinder.Object, {-31,0,110}, {.14,.14,.02}, FRotator(90,0,0));
-	Label = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Health"));
-	Label->SetupAttachment(RootComponent);
-	Label->SetRelativeLocation(FVector(0,0,205));
-	Label->SetHorizontalAlignment(EHTA_Center);
-	Label->SetWorldSize(22);
-	Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Part(TEXT("Target"), Cylinder.Object, {25,0,110}, {.38,.38,.065}, FRotator(90,0,0));
+	Part(TEXT("Ring"), Cylinder.Object, {29,0,110}, {.26,.26,.03}, FRotator(90,0,0));
+	Part(TEXT("Center"), Cylinder.Object, {31,0,110}, {.14,.14,.02}, FRotator(90,0,0));
+	Keywords=CreateDefaultSubobject<UCombatKeywords>(TEXT("Keywords"));
+	Stagger=CreateDefaultSubobject<UEnemyStagger>(TEXT("Stagger"));
+	Audio=CreateDefaultSubobject<UCombatAudio>(TEXT("CombatAudio"));
+	FX=CreateDefaultSubobject<UWeaponEffectsComponent>(TEXT("WeaponEffects"));
 }
 
 void ATrainingDummy::BeginPlay()
@@ -55,42 +56,87 @@ void ATrainingDummy::BeginPlay()
 		if (Name == "Ring" || Name == "Head") Color = FLinearColor(.95f,.72f,.4f);
 		Part->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(Color.R,Color.G,Color.B));
 	}
-	UpdateLabel();
+#if UE_BUILD_SHIPPING
+	Destroy();
+#else
+	Keywords->BindVitals([this]{return FMath::Max(.001f,VirtualHP);},[this]{return VirtualMax;},[this]{bBroken=true;});
+	Keywords->SetWeapon(Body,FVector(0,-60,130),FVector(0,60,130));
+	ResetTraining();
+#endif
 }
 
-void ATrainingDummy::UpdateLabel()
+void ATrainingDummy::ResetThreshold()
 {
-	const bool bRecent = SinceHit < 1.f;
-	Label->SetTextRenderColor(bRecent ? FColor(255,65,30) : FColor::White);
-	FString Text = FString::Printf(TEXT("HP %.0f / 100"), Health);
-	if (bRecent) Text += FString::Printf(TEXT("   -%.0f"), LastDamage);
-	Label->SetText(FText::FromString(Text));
+	Stagger->ResetLife(nullptr);
+	VirtualHP=VirtualMax;
+	bBroken=false;
+	SinceHit=5;
+	Body->SetRelativeRotation(FRotator::ZeroRotator);
 }
 
-float ATrainingDummy::TakeDamage(float Damage, const FDamageEvent& Event, AController* InstigatorController, AActor* Source)
+void ATrainingDummy::ResetTraining()
 {
-	if (Health <= 0 || Damage <= 0) return 0;
-	LastDamage = Super::TakeDamage(Damage, Event, InstigatorController, Source);
-	Health = FMath::Max(0.f, Health - LastDamage);
-	SinceHit = 0;
-	UpdateLabel();
-	UE_LOG(LogTemp, Verbose, TEXT("Training hit %.0f HP %.0f"), LastDamage, Health);
-	return LastDamage;
+	ResetThreshold();
+	Keywords->ResetAll();
+	Audio->EndBurn(true);
+	FX->ClearKeywordEffects();
+	First=Last=-1;
+	Elapsed=Total=Peak=LastDamage=0;
+	DirectHits=StatusHits=Criticals=0;
+}
+
+float ATrainingDummy::DPS() const
+{
+	if (First<0) return 0;
+	const double Seconds=Elapsed+FMath::Min(GetWorld()->GetTimeSeconds(),Last+IdleSeconds)-First;
+	return Seconds>0 ? Total/Seconds : 0;
+}
+
+float ATrainingDummy::TakeDamage(float Damage,const FDamageEvent& Event,AController* Controller,AActor* Source)
+{
+	if (Damage<=0 || !bInfiniteHealth) return 0;
+	if (bBroken && !Stagger->Active()) ResetThreshold();
+	const bool Broken=Stagger->Active();
+	const float Accepted=Super::TakeDamage(Damage,Event,Controller,Source);
+	const float Taken=CombatDamage::Resolve(Event,Accepted,Defense,Broken?Stagger->DamageMultiplier:1.f,
+		Source,this,Keywords->Incoming*(1+Keywords->Vulnerability()));
+	if (Taken<=0 || !FMath::IsFinite(Taken)) return 0;
+	const double Now=GetWorld()->GetTimeSeconds();
+	if (First<0 || Now-Last>IdleSeconds)
+	{
+		if (First>=0) Elapsed+=Last+IdleSeconds-First;
+		First=Now;
+	}
+	Last=Now;
+	LastDamage=Taken;
+	Total+=Taken;
+	Peak=FMath::Max(Peak,Taken);
+	if (CombatDamage::IsStatus(Event)) ++StatusHits;
+	else
+	{
+		++DirectHits;
+		if (const auto* K=Source ? Source->FindComponentByClass<UCombatKeywords>() : nullptr; K && K->WasCritical()) ++Criticals;
+	}
+	Stagger->RecordDamage(Taken,Broken,CombatDamage::Contact(Event));
+	if (Stagger->bEnabled)
+	{
+		const float Before=VirtualHP;
+		VirtualHP=FMath::Max(0.f,Before-Taken);
+		// The dummy is alive even when a single hit empties its virtual bar.
+		if (Stagger->Crossed(Before,FMath::Max(.001f,VirtualHP),VirtualMax,Source)) bBroken=true;
+	}
+	SinceHit=0;
+	return Taken;
 }
 
 void ATrainingDummy::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (const auto* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
-		Label->SetWorldRotation((Camera->GetCameraLocation() - Label->GetComponentLocation()).Rotation());
-	const float Before = SinceHit;
-	SinceHit += DeltaSeconds;
-	if (Before < .35f)
-		Body->SetRelativeRotation(FRotator(6.f * FMath::Sin(PI * FMath::Min(1.f, SinceHit / .35f)),0,0));
-	if (Before < 1.f && SinceHit >= 1.f) UpdateLabel();
-	if (Before < 3.f && SinceHit >= 3.f)
+	if (bBroken && !Stagger->Active()) ResetThreshold();
+	if (Stagger->Active()) Body->SetRelativeRotation(FRotator(13,0,0));
+	else if (SinceHit<.35f)
 	{
-		Health = 100.f;
-		UpdateLabel();
+		SinceHit+=DeltaSeconds;
+		Body->SetRelativeRotation(FRotator(6.f*FMath::Sin(PI*FMath::Min(1.f,SinceHit/.35f)),0,0));
 	}
 }

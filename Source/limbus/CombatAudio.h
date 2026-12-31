@@ -22,6 +22,19 @@ struct FCombatSound
 };
 
 USTRUCT()
+struct FKeywordSound : public FCombatSound
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Audio", meta=(ClampMin="0.01"))
+	float Pitch=1.f;
+	UPROPERTY(EditAnywhere, Category="Audio", meta=(ClampMin="1"))
+	int32 MaxVoices=4;
+	// Fade on voice stealing, and on status expiry for sustained sounds.
+	UPROPERTY(EditAnywhere, Category="Audio", meta=(ClampMin="0"))
+	float FadeOutSeconds=.05f;
+};
+
+USTRUCT()
 struct FStepBank
 {
 	GENERATED_BODY()
@@ -54,6 +67,12 @@ public:
 	TObjectPtr<USoundAttenuation> Close;
 	UPROPERTY(Transient)
 	TObjectPtr<USoundAttenuation> Far;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundConcurrency> Burns;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundConcurrency> Tremors;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundConcurrency> Criticals;
 	float BurstGain(USoundConcurrency* Group);
 private:
 	struct FBurstLevel
@@ -92,6 +111,16 @@ public:
 	UPROPERTY(EditAnywhere, Category="Audio|Steps")
 	FStepBank Run;
 
+	UPROPERTY(EditAnywhere, Category="Audio|Keywords")
+	FKeywordSound Burn;
+	UPROPERTY(EditAnywhere, Category="Audio|Keywords")
+	FKeywordSound TremorBurst;
+	UPROPERTY(EditAnywhere, Category="Audio|Keywords")
+	FKeywordSound PoiseCritical;
+	void StartBurn();
+	void EndBurn(bool bImmediate=false);
+	void PlayTremorBurst();
+	void PlayPoiseCritical();
 	void BeginSwing();
 	void Swing(int32 Index,int32 Window,float Time,float Center,float Rate);
 	void LandHit();
@@ -104,6 +133,11 @@ public:
 	void Break(USoundBase* Sound,float Volume);
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
+	TWeakObjectPtr<UAudioComponent> BurnVoice;
+	bool bBurnActive=false;
+	float BurnFade=0;
+	const UCombatAudio& KeywordSettings() const;
+	void EmitKeyword(const FKeywordSound& Sound,USoundConcurrency* Group,bool bSustained=false);
 	bool bLocal = false;
 	uint32 PlayedMask = 0;
 	TWeakObjectPtr<UAnimSequence> LastClip;

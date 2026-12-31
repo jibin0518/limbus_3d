@@ -14,36 +14,39 @@ ABatEnforcer::ABatEnforcer()
 {
 	CombatFeedback = CreateDefaultSubobject<UCombatFeedbackComponent>(TEXT("CombatFeedback"));
 	WeaponEffects = CreateDefaultSubobject<UWeaponEffectsComponent>(TEXT("WeaponEffects"));
-	StrikeStyles = {{EWeaponContact::Blunt,7.f}, {EWeaponContact::Blunt,8.f},
-		{EWeaponContact::Pierce,7.f,false}, {EWeaponContact::Blunt,24.f}};
+	Defense.SlashResistance = EResistanceGrade::Fatal;
+	Defense.BluntResistance = EResistanceGrade::Endured;
+	StrikeStyles = {{10.f,EWeaponContact::Blunt,7.f}, {10.f,EWeaponContact::Blunt,8.f},
+		{10.f,EWeaponContact::Blunt,7.f,false,EWeaponContact::Pierce}, {20.f,EWeaponContact::Blunt,24.f}};
 	PrimaryActorTick.bCanEverTick = true;
 	AutoPossessAI = EAutoPossessAI::Disabled;
 	GetCharacterMovement()->bRunPhysicsWithNoController = true;
 	GetCapsuleComponent()->InitCapsuleSize(36.f, 92.f);
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
-	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Model(TEXT("/Game/Enemies/Enforcer/SK_Enforcer_LH"));
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Model(TEXT("/Game/GripPack/Bat_LH/SK_Enforcer_LH_Grip11"));
 	GetMesh()->SetSkeletalMesh(Model.Object);
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0,0,-92), FRotator(0,-90,0));
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	Bat = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Bat"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Weapon(TEXT("/Game/Enemies/Enforcer/SM_RibbedBat"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Weapon(TEXT("/Game/GripPack/Bat_LH/SM_RibbedBat"));
 	Bat->SetStaticMesh(Weapon.Object);
 	Bat->SetupAttachment(GetMesh(), TEXT("weapon_l"));
 	Bat->SetRelativeRotation(FRotator(0,-90,0));
 	Bat->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	Keywords = CreateDefaultSubobject<UCombatKeywords>(TEXT("Keywords"));
 	Stagger = CreateDefaultSubobject<UEnemyStagger>(TEXT("Stagger"));
 	CombatAudio = CreateDefaultSubobject<UCombatAudio>(TEXT("CombatAudio"));
 	CombatAudio->ConfigureEnemy(false);
 	// Lowest upper-body pose measured at 0.15 s in the 0.8 s bat reaction.
 	Stagger->HoldFraction = .1875f;
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Idle(TEXT("/Game/Enemies/Enforcer/A_Bat_LH_Idle"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Walk(TEXT("/Game/Enemies/Enforcer/A_Bat_LH_Walk"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Run(TEXT("/Game/Enemies/Enforcer/A_Bat_LH_Run"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Sweep(TEXT("/Game/Enemies/Enforcer/A_Bat_LH_12"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Slam(TEXT("/Game/Enemies/Enforcer/A_Bat_LH_34"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Hit(TEXT("/Game/Enemies/Enforcer/A_Bat_LH_Hit"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Idle(TEXT("/Game/GripPack/Bat_LH/A_Bat_LH_Idle"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Walk(TEXT("/Game/GripPack/Bat_LH/A_Bat_LH_Walk"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Run(TEXT("/Game/GripPack/Bat_LH/A_Bat_LH_Run"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Sweep(TEXT("/Game/GripPack/Bat_LH/A_Bat_LH_12"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Slam(TEXT("/Game/GripPack/Bat_LH/A_Bat_LH_34"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Hit(TEXT("/Game/GripPack/Bat_LH/A_Bat_LH_Hit"));
 	Clips = {Idle.Object, Walk.Object, Run.Object, Sweep.Object, Slam.Object, Hit.Object};
 }
 
@@ -51,26 +54,32 @@ AIronEnforcer::AIronEnforcer()
 {
 	Stagger->HoldFraction = 10.f/23.f;
 	CombatAudio->ConfigureEnemy(true);
-	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Model(TEXT("/Game/Enemies/Iron/SK_Iron_RH_Combined"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Weapon(TEXT("/Game/Enemies/Iron/SM_IronBaton"));
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Model(TEXT("/Game/GripPack/Iron_RH/SK_Iron_RH_Combined_Grip11"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Weapon(TEXT("/Game/GripPack/Iron_RH/SM_IronBaton"));
 	GetMesh()->SetSkeletalMesh(Model.Object);
 	Bat->SetStaticMesh(Weapon.Object);
 	Bat->SetupAttachment(GetMesh(), TEXT("weapon_r"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Idle(TEXT("/Game/Enemies/Iron/A_Iron_RH_Idle"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Walk(TEXT("/Game/Enemies/Iron/A_Iron_RH_Walk"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Run(TEXT("/Game/Enemies/Iron/A_Iron_RH_Run"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Attack(TEXT("/Game/Enemies/Iron/A_Iron_RH_Attack"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Hit(TEXT("/Game/Enemies/Iron/A_Iron_RH_Hit"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Idle(TEXT("/Game/GripPack/Iron_RH/A_Iron_RH_Idle"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Walk(TEXT("/Game/GripPack/Iron_RH/A_Iron_RH_Walk"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Run(TEXT("/Game/GripPack/Iron_RH/A_Iron_RH_Run"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Attack(TEXT("/Game/GripPack/Iron_RH/A_Iron_RH_Attack"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Hit(TEXT("/Game/GripPack/Iron_RH/A_Iron_RH_Hit"));
 	Clips = {Idle.Object, Walk.Object, Run.Object, Attack.Object, nullptr, Hit.Object};
 	AttackRange = 122.f;
 	FirstContactTime = .69f;
 	bSingleStrike = true;
-	StrikeStyles = {{EWeaponContact::Blunt,7.f}};
+	Defense.SlashResistance = EResistanceGrade::Fatal;
+	Defense.PierceResistance = EResistanceGrade::Normal;
+	Defense.BluntResistance = EResistanceGrade::Endured;
+	StrikeStyles = {{10.f,EWeaponContact::Blunt,7.f}};
 }
 
 void ABatEnforcer::BeginPlay()
 {
 	Super::BeginPlay();
+	Keywords->BindVitals([this]{return Health;},[this]{return MaxHealth;},[this]{ EnterStagger(); });
+	Keywords->SetWeapon(Bat,FVector(12,0,0),FVector(Bat->GetStaticMesh() ? Bat->GetStaticMesh()->GetBoundingBox().Max.X : 75,0,0));
+	if (Stagger->Reaction) Clips[static_cast<int32>(EAction::Hit)]=Stagger->Reaction;
 	Home = GetActorTransform();
 	Play(EAction::Idle, true);
 	Health = MaxHealth;
@@ -96,19 +105,30 @@ void ABatEnforcer::Play(EAction Next, bool bRestart)
 	bContact[0] = bContact[1] = false;
 }
 
+void ABatEnforcer::EnterStagger()
+{
+	Play(EAction::Hit,true);
+	Wait=0.f;
+	bContact[0]=bContact[1]=true;
+	Stagger->UpdatePose(GetMesh(),Clips[static_cast<int32>(Action)]->GetPlayLength());
+}
+
 float ABatEnforcer::TakeDamage(float Damage, const FDamageEvent& Event, AController* Attacker, AActor* Source)
 {
 	if (Health <= 0 || Damage <= 0) return 0;
 	const bool bAlreadyStaggered = IsStaggered();
 	const float Multiplier = bAlreadyStaggered ? Stagger->DamageMultiplier : 1.f;
-	const float Received = Super::TakeDamage(Damage, Event, Attacker, Source) * Multiplier;
+	const float Accepted = Super::TakeDamage(Damage, Event, Attacker, Source);
+	const float Received = CombatDamage::Resolve(Event,Accepted,Defense,Multiplier,Source,this,Keywords->Incoming*(1.f+Keywords->Vulnerability()));
+	const bool bStatus=CombatDamage::IsStatus(Event);
 	if (Received <= 0) return 0;
 
 	const float PreviousHealth = Health;
 	Health = FMath::Max(0.f, Health - Received);
-	Stagger->RecordDamage(Received,bAlreadyStaggered);
+	Stagger->RecordDamage(Received,bAlreadyStaggered,CombatDamage::Contact(Event));
 	if (Health<=0)
 	{
+		Keywords->ResetAll();
 		CombatAudio->Died();
 		Stagger->Release(GetMesh());
 		Play(EAction::Hit,true);
@@ -116,7 +136,7 @@ float ABatEnforcer::TakeDamage(float Damage, const FDamageEvent& Event, AControl
 	}
 	else
 	{
-		if (!bAlreadyStaggered)
+		if (!bAlreadyStaggered && !bStatus)
 		{
 			Stagger->Release(GetMesh());
 			Play(EAction::Hit,true);
@@ -125,6 +145,7 @@ float ABatEnforcer::TakeDamage(float Damage, const FDamageEvent& Event, AControl
 		AActor* InstigatorActor = Attacker && Attacker->GetPawn() ? Attacker->GetPawn() : Source;
 		if (Stagger->Crossed(PreviousHealth,Health,MaxHealth,InstigatorActor))
 		{
+			if (bStatus) Play(EAction::Hit,true);
 			// Play(Hit) discarded the swing and stopped movement. Invalidate both contact windows.
 			bContact[0] = bContact[1] = true;
 			Wait = 0.f;
@@ -135,9 +156,41 @@ float ABatEnforcer::TakeDamage(float Damage, const FDamageEvent& Event, AControl
 	return Received;
 }
 
+void ABatEnforcer::SetTrainingAI(bool Enabled)
+{
+	bTrainingAI=Enabled;
+	if (Enabled || Health<=0) return;
+	GetCharacterMovement()->StopMovementImmediately();
+	if (!IsStaggered() && Action!=EAction::Hit) Play(EAction::Idle,true);
+	bContact[0]=bContact[1]=true;
+}
+
+void ABatEnforcer::ParkTraining(bool Pause)
+{
+	if (Pause==bParked) return;
+	bParked=Pause;
+	if (Pause)
+	{
+		CombatFeedback->ReleaseStop();
+		ParkTime=GetWorld()->GetTimeSeconds();
+		bOldHidden=IsHidden();
+		bOldCollision=GetActorEnableCollision();
+		bOldPause=GetMesh()->bPauseAnims;
+		bOldMove=GetCharacterMovement()->IsComponentTickEnabled();
+	}
+	const double Delay=GetWorld()->GetTimeSeconds()-ParkTime;
+	Keywords->PauseTrainingClock(Pause,Delay);
+	if (!Pause) Stagger->DelayTraining(Delay);
+	SetActorHiddenInGame(Pause || bOldHidden);
+	SetActorEnableCollision(!Pause && bOldCollision);
+	GetMesh()->bPauseAnims=Pause || bOldPause;
+	GetCharacterMovement()->SetComponentTickEnabled(!Pause && bOldMove);
+}
+
 void ABatEnforcer::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bParked) return;
 	if (Health>0 && Action==EAction::Hit)
 		Stagger->UpdatePose(GetMesh(),Clips[static_cast<int32>(EAction::Hit)]->GetPlayLength());
 	if (CombatFeedback->IsStopped()) return;
@@ -167,6 +220,11 @@ void ABatEnforcer::Tick(float DeltaSeconds)
 		return;
 	}
 	if (IsStaggered()) return;
+	if (!bTrainingAI)
+	{
+		if (Action==EAction::Hit && Time>=Clips[int32(Action)]->GetPlayLength()-KINDA_SMALL_NUMBER) Play(EAction::Idle);
+		return;
+	}
 	if (Action==EAction::Walk || Action==EAction::Run)
 		CombatAudio->UpdateSteps(Clips[static_cast<int32>(Action)],Time,Action==EAction::Run);
 	auto* Player = Cast<AlimbusCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
@@ -197,13 +255,15 @@ void ABatEnforcer::Tick(float DeltaSeconds)
 	SetActorRotation(Direction.Rotation());
 	if (Range <= AttackRange)
 	{
+		Keywords->BeginStrike();
+		if (Health<=0 || IsStaggered()) return;
 		Play(bSlamNext ? EAction::Slam : EAction::Sweep);
 		bSlamNext = !bSingleStrike && !bSlamNext;
 		return;
 	}
 	const bool bRun = Range > 320.f;
 	Play(bRun ? EAction::Run : EAction::Walk);
-	GetCharacterMovement()->MaxWalkSpeed = bRun ? 395.f : 132.f;
+	GetCharacterMovement()->MaxWalkSpeed = (bRun ? 395.f : 132.f)*(1.f-Keywords->Slow());
 	AddMovementInput(Direction, 1.f, true);
 }
 
@@ -245,7 +305,7 @@ void ABatEnforcer::CheckBat(AlimbusCharacter* Player, float Time)
 			if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Center, ECC_Visibility, Sight)) break;
 			bContact[Hit] = true;
 			UE_LOG(LogTemp, Verbose, TEXT("%s contact %d at %.2f"), *GetName(), Hit, Time);
-			if (UGameplayStatics::ApplyDamage(Player, bSlam ? 20.f : 10.f, nullptr, this, nullptr) > 0.f)
+			if (CombatDamage::Apply(Player,Style,1.f,nullptr,this) > 0.f)
 			{
 				CombatAudio->LandHit();
 				const FVector Direction = (B-A).GetSafeNormal();

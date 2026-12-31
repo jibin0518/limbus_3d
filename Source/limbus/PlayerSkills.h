@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "CombatFeedbackComponent.h"
+#include "CombatDamage.h"
 #include "PlayerSkills.generated.h"
 
 class AlimbusCharacter;
@@ -9,7 +10,7 @@ class UAnimSequence;
 class USoundBase;
 
 UENUM(BlueprintType)
-enum class EPlayerSkillEffect : uint8 { Recovery, Awakening };
+enum class EPlayerSkillEffect : uint8 { Recovery, Awakening, Sweep };
 
 USTRUCT(BlueprintType)
 struct FPlayerSkillSpec
@@ -17,6 +18,13 @@ struct FPlayerSkillSpec
 	GENERATED_BODY()
 	UPROPERTY(EditAnywhere, Category="Skill")
 	EPlayerSkillEffect Effect = EPlayerSkillEffect::Recovery;
+	// Metadata for direct skill attacks. Recovery and Awakening do not inflict hits.
+	UPROPERTY(EditAnywhere, Category="Skill")
+	FCombatAttack Attack;
+	UPROPERTY(EditAnywhere,Category="Sweep") TObjectPtr<class UAnimMontage> Montage;
+	UPROPERTY(EditAnywhere,Category="Sweep", meta=(ClampMin="0")) float AttackRatio=2.f;
+	UPROPERTY(EditAnywhere,Category="Sweep", meta=(ClampMin="1",Units="cm")) float Radius=200.f;
+	UPROPERTY(EditAnywhere,Category="Sweep", meta=(ClampMin="1",ClampMax="360")) float ArcDegrees=180.f;
 	UPROPERTY(EditAnywhere, Category="Skill", meta=(ClampMin="0",Units="s"))
 	float Cooldown = 20.f;
 	UPROPERTY(EditAnywhere, Category="Skill", meta=(ClampMin="0.01",Units="s"))
@@ -55,6 +63,13 @@ public:
 	UPlayerSkills();
 	UPROPERTY(EditAnywhere, Category="Skills")
 	FPlayerSkillSpec SkillE;
+	UPROPERTY(EditAnywhere,Category="Skills")
+	FPlayerSkillSpec DefaultSweep;
+	UPROPERTY(EditAnywhere,Category="Skills|Sweep",meta=(ClampMin="0.1",ClampMax="5"))
+	float SweepSkillPlayRate=1.5f;
+	float SweepRate=1.f;
+	bool Sweeping() const { return Casting() && CastSpec.Effect==EPlayerSkillEffect::Sweep; }
+	FCombatAttack SweepAttack(int32 Slot=0) const;
 	UPROPERTY(EditAnywhere, Category="Skills")
 	FPlayerSkillSpec SkillR;
 	UPROPERTY(EditAnywhere, Category="Skills|Presentation")
@@ -66,7 +81,7 @@ public:
 	UPROPERTY(EditAnywhere, Category="Skills|Presentation",meta=(ClampMin="0",ClampMax="1"))
 	float GhostOpacity = .19f;
 
-	const FPlayerSkillSpec& Spec(int32 Slot) const { return Slot == 0 ? SkillE : SkillR; }
+	const FPlayerSkillSpec& Spec(int32 Slot) const { return Slot == 0 ? (bDefault ? DefaultSweep : SkillE) : SkillR; }
 	void Use(int32 Slot);
 	bool CanUse(int32 Slot) const;
 	float CooldownLeft(int32 Slot) const;
@@ -103,11 +118,19 @@ private:
 	double NextGhostTime = 0;
 	int32 CastSlot = INDEX_NONE;
 	int32 BuffSlot = INDEX_NONE;
+	friend class UBladeClan;
 	double Ready[2] = {};
 	double CastStart = 0;
 	double BuffStart = 0;
 	double Granted = 0;
 	float BeforePosition = 0;
+	bool bDefault=false;
+	float LastTime=0,WindowStart=0,WindowEnd=0,SweptAngle=0;
+	FVector SweepForward;
+	FTransform LastSword;
+	TSet<TWeakObjectPtr<AActor>> SweepHits;
+	void BeginSweep(int32 Slot,const FPlayerSkillSpec& Config);
+	void UpdateSweep();
 	void AdvanceDrink(float Elapsed);
 	void FinishCast();
 	void FinishBuff();

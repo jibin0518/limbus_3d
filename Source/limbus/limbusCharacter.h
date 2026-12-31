@@ -6,8 +6,10 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "CombatFeedbackComponent.h"
+#include "CombatKeywords.h"
 #include "WeaponEffectsComponent.h"
 #include "Logging/LogMacros.h"
+#include "BladeClan.h"
 #include "limbusCharacter.generated.h"
 
 class USpringArmComponent;
@@ -52,6 +54,31 @@ public:
 
 	/** Constructor */
 	AlimbusCharacter();	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Defense")
+	FCombatDefense Defense;
+	UPROPERTY(EditAnywhere, Category="Combat|Attack", meta=(ClampMin="0"))
+	float OutgoingDamageMultiplier=.5f;
+	UPROPERTY(VisibleAnywhere,Category="Combat") TObjectPtr<UBladeClan> Clan;
+	bool IsDefaultIdentity() const;
+	bool TrainingPlayer() const;
+	float OutgoingScale() const { return IsDefaultIdentity() ? OutgoingDamageMultiplier : 1.f; }
+	UPROPERTY(VisibleAnywhere, Category="Combat")
+	TObjectPtr<UCombatKeywords> Keywords;
+	UPROPERTY(VisibleAnywhere,Category="Combat")
+	TObjectPtr<class UEnemyStagger> Stagger;
+	bool Stunned() const;
+	void EnterStagger();
+	void FinishStagger();
+	bool bInReaction=false;
+	FRotator RestRotation;
+	TArray<FCombatNumber> DamageNumbers;
+	int32 CurrentStrike() const { return StrikeIndex; }
+	const FStrikeStyle* GetStrikeStyle(int32 Index) const
+	{
+		if (Clan && Clan->Active())
+			if (const auto* M=Clan->Kit().Moves.Find(FName(*FString::Printf(TEXT("Attack%02d"),Index+1)))) return &M->Strike;
+		return StrikeStyles.IsValidIndex(Index) ? &StrikeStyles[Index] : nullptr;
+	}
 	float GetHealth() const { return Health; }
 	float GetMaxHealth() const { return MaxHealth; }
 	virtual bool IsMoveInputIgnored() const override;
@@ -68,6 +95,7 @@ protected:
 
 private:
 	friend class UPlayerSkills;
+	friend class UBladeClan;
 	UPROPERTY(VisibleAnywhere, Category="Audio")
 	TObjectPtr<class UCombatAudio> CombatAudio;
 	UPROPERTY(VisibleAnywhere, Category="Skills")
@@ -100,6 +128,8 @@ private:
 	TObjectPtr<class UAnimSequence> Idle;
 	UPROPERTY(EditDefaultsOnly, Category="Player")
 	TObjectPtr<UAnimSequence> Walk;
+	UPROPERTY(EditDefaultsOnly, Category="Player")
+	TObjectPtr<UAnimSequence> Jog;
 	UPROPERTY(EditDefaultsOnly, Category="Player")
 	TObjectPtr<UAnimSequence> Run;
 	UPROPERTY(EditDefaultsOnly, Category="Player")
@@ -139,7 +169,7 @@ private:
 
 	int32 StrikeIndex = INDEX_NONE;
 	int32 QueuedHits = 0;
-	FTransform PreviousBlade;
+	FTransform BladePose(float Frame,const FTransform& World,bool bLockStep) const;
 	float PreviousPosition = 0.f;
 	TSet<TWeakObjectPtr<AActor>> HitActors;
 	void Attack();

@@ -22,7 +22,7 @@ public class limbus : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "Niagara", "ProceduralMeshComponent", "AnimGraphRuntime" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Niagara", "ProceduralMeshComponent", "AnimGraphRuntime", "AnimationCore" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"limbus",

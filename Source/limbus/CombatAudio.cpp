@@ -21,6 +21,11 @@ void UCombatMix::Initialize(FSubsystemCollectionBase& Collection)
 		Levels.Add(Asset).Scale=Duck;
 		return Asset;
 	};
+	Burns=Budget(4,.75f);
+	Tremors=Budget(2,.65f);
+	Criticals=Budget(5,.8f);
+	for (USoundConcurrency* Group : {Burns.Get(),Tremors.Get(),Criticals.Get()})
+		Group->Concurrency.ResolutionRule=EMaxConcurrentResolutionRule::StopOldest;
 	Steps=Budget(5,.77f);
 	Swings=Budget(5,.79f);
 	Hits=Budget(4,.71f);
@@ -66,6 +71,15 @@ USoundBase* UCombatAudio::DefaultWave(const TCHAR* RelativePath)
 
 UCombatAudio::UCombatAudio()
 {
+	Burn.Wave=DefaultWave(TEXT("Keywords/SFX_Burn"));
+	Burn.Volume=.55f;
+	Burn.FadeOutSeconds=.15f;
+	TremorBurst.Wave=DefaultWave(TEXT("Keywords/SFX_Tremor_Burst"));
+	TremorBurst.Volume=.85f;
+	TremorBurst.MaxVoices=2;
+	PoiseCritical.Wave=DefaultWave(TEXT("Keywords/SFX_Poise_Critical"));
+	PoiseCritical.Volume=.75f;
+	PoiseCritical.MaxVoices=5;
 	Death.Wave=DefaultWave(TEXT("Common/Dead"));
 	for (int32 I=1;I<=6;++I)
 	{
@@ -80,6 +94,8 @@ UCombatAudio::UCombatAudio()
 void UCombatAudio::ConfigurePlayer()
 {
 	bLocal=true;
+	// v38/v39: right and left contact are half a cycle apart for all three gaits.
+	Walk.ContactPhases=Run.ContactPhases=FVector2D(0,.5);
 	Dash.Wave=DefaultWave(TEXT("Movement/Dash/Dash_01"));
 	Dash.Volume=.8f;
 	Walk.Volume=.25f;
@@ -127,6 +143,68 @@ void UCombatAudio::Emit(USoundBase* Sound,float Volume,USoundConcurrency* Limit)
 	UE_LOG(LogTemp,VeryVerbose,TEXT("SFX %s %s %.2f"),*GetOwner()->GetName(),*Sound->GetName(),Level);
 }
 
+const UCombatAudio& UCombatAudio::KeywordSettings() const
+{
+	const APawn* Player=UGameplayStatics::GetPlayerPawn(this,0);
+	const auto* Main=Player ? Player->FindComponentByClass<UCombatAudio>() : nullptr;
+	return Main ? *Main : *this;
+}
+
+void UCombatAudio::EmitKeyword(const FKeywordSound& Sound,USoundConcurrency* Group,bool bSustained)
+{
+	const float Level=Gain(Sound.Volume);
+	if (!Sound.Wave || !Group || Level<=0 || !GetOwner()) return;
+	Group->Concurrency.MaxCount=FMath::Max(1,Sound.MaxVoices);
+	Group->Concurrency.VoiceStealReleaseTime=Sound.FadeOutSeconds;
+	const float Volume=Level*Mix()->BurstGain(Group);
+	if (bSustained)
+	{
+		BurnFade=Sound.FadeOutSeconds;
+		BurnVoice=UGameplayStatics::SpawnSoundAttached(Sound.Wave,GetOwner()->GetRootComponent(),
+			NAME_None,FVector::ZeroVector,EAttachLocation::KeepRelativeOffset,true,
+			Volume,Sound.Pitch,0,Mix()->Far,Group,true);
+	}
+	else
+	{
+		UGameplayStatics::PlaySoundAtLocation(this,Sound.Wave,GetOwner()->GetActorLocation(),
+			Volume,Sound.Pitch,0,Mix()->Far,Group);
+	}
+	UE_LOG(LogTemp,VeryVerbose,TEXT("KeywordAudio %s %s volume=%.2f pitch=%.2f max=%d active=%d"),
+		*GetOwner()->GetName(),*Sound.Wave->GetName(),Volume,Sound.Pitch,Sound.MaxVoices,
+		!bSustained || (BurnVoice.IsValid() && BurnVoice->IsPlaying()));
+}
+
+void UCombatAudio::StartBurn()
+{
+	if (bBurnActive || !Mix()) return;
+	EndBurn(true); // stop a previous fade before a fresh application
+	bBurnActive=true;
+	EmitKeyword(KeywordSettings().Burn,Mix()->Burns,true);
+}
+
+void UCombatAudio::EndBurn(bool bImmediate)
+{
+	if (!bBurnActive && !bImmediate) return;
+	bBurnActive=false;
+	if (BurnVoice.IsValid())
+	{
+		if (!bImmediate && BurnFade>0) BurnVoice->FadeOut(BurnFade,0);
+		else BurnVoice->Stop();
+		UE_LOG(LogTemp,VeryVerbose,TEXT("KeywordAudio EndBurn fade=%.2f"),bImmediate ? 0.f : BurnFade);
+	}
+	if (bImmediate) BurnVoice.Reset();
+}
+
+void UCombatAudio::PlayTremorBurst()
+{
+	if (Mix()) EmitKeyword(KeywordSettings().TremorBurst,Mix()->Tremors);
+}
+
+void UCombatAudio::PlayPoiseCritical()
+{
+	if (Mix()) EmitKeyword(KeywordSettings().PoiseCritical,Mix()->Criticals);
+}
+
 void UCombatAudio::BeginSwing()
 {
 	StopSteps();
@@ -162,6 +240,7 @@ void UCombatAudio::Dashed()
 
 void UCombatAudio::Died()
 {
+	EndBurn(true);
 	StopSteps();
 	FinishCoffee();
 	if (Rush.IsValid()) Rush->FadeOut(.05f,0);
@@ -234,6 +313,7 @@ void UCombatAudio::UpdateSteps(UAnimSequence* Clip,float Time,bool bRun)
 
 void UCombatAudio::EndPlay(const EEndPlayReason::Type Reason)
 {
+	EndBurn(true);
 	StopSteps();
 	FinishCoffee();
 	if (Rush.IsValid()) Rush->Stop();

@@ -1,6 +1,8 @@
 #include "PlayerSkills.h"
+#include "StrideBlendInstance.h"
 #include "limbusCharacter.h"
 #include "AnimSequencerInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "CombatAudio.h"
 #include "Components/PoseableMeshComponent.h"
@@ -16,6 +18,12 @@ UPlayerSkills::UPlayerSkills()
 	static ConstructorHelpers::FObjectFinderOptional<UAnimSequence> Clip(TEXT("/Game/Player/Skills/Coffee/A_Coffee_LH"));
 	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> Cup(TEXT("/Game/Player/Skills/Coffee/SK_Coffee_LH"));
 	static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> Shade(TEXT("/Game/Combat/Materials/M_CombatHitFlash"));
+	static ConstructorHelpers::FObjectFinderOptional<UAnimMontage> Sweep(TEXT("/Game/GripPack/Player/AM_E_Sweep"));
+	DefaultSweep.Effect=EPlayerSkillEffect::Sweep;
+	DefaultSweep.Montage=Sweep.Get();
+	DefaultSweep.Cooldown=5;
+	DefaultSweep.Duration=DefaultSweep.Montage ? DefaultSweep.Montage->GetPlayLength() : 52.f/30.f;
+	DefaultSweep.Attack=FCombatAttack(0,EWeaponContact::Slash);
 	SkillE.Animation = Clip.Get();
 	SkillE.Sound = UCombatAudio::DefaultWave(TEXT("Player/Skill/E_Coffee"));
 	SkillE.SoundVolume = .8f;
@@ -34,6 +42,7 @@ void UPlayerSkills::BeginPlay()
 {
 	Super::BeginPlay();
 	Player = Cast<AlimbusCharacter>(GetOwner());
+	bDefault=Player && Player->IsDefaultIdentity();
 }
 
 void UPlayerSkills::EndPlay(const EEndPlayReason::Type Reason)
@@ -56,10 +65,11 @@ float UPlayerSkills::ActiveLeft(int32 Slot) const
 
 bool UPlayerSkills::CanUse(int32 Slot) const
 {
-	if (!Player || !Player->CurrentClip || Player->Health<=0 || Slot<0 || Slot>1 ||
+	if (!Player || Player->Stunned() || !Player->CurrentClip || Player->Health<=0 || Slot<0 || Slot>1 ||
 		CooldownLeft(Slot)>0 || Slot==BuffSlot || Slot==CastSlot) return false;
 	if (Spec(Slot).Effect==EPlayerSkillEffect::Awakening) return BuffSlot==INDEX_NONE;
-	return !Casting() && Player->Health<Player->MaxHealth && Player->StrikeIndex==INDEX_NONE &&
+	const bool Sweep=Spec(Slot).Effect==EPlayerSkillEffect::Sweep;
+	return !Casting() && (Sweep ? Spec(Slot).Montage!=nullptr : Player->Health<Player->MaxHealth) && Player->StrikeIndex==INDEX_NONE &&
 		Player->CurrentClip!=Player->Dash && !Player->CombatFeedback->IsStopped() &&
 		Player->GetCharacterMovement()->IsMovingOnGround();
 }
@@ -74,6 +84,7 @@ void UPlayerSkills::Use(int32 Slot)
 	if (!CanUse(Slot)) return;
 	const double Now = GetWorld()->GetTimeSeconds();
 	const auto& Config = Spec(Slot);
+	if (Config.Effect==EPlayerSkillEffect::Sweep) { BeginSweep(Slot,Config); return; }
 	Ready[Slot] = Now + Config.Cooldown;
 	auto* Mesh = Player->GetMesh();
 	const auto* Body = Mesh->GetSkeletalMeshAsset();
@@ -84,7 +95,7 @@ void UPlayerSkills::Use(int32 Slot)
 		BuffSlot = Slot;
 		BuffStart = NextGhostTime = Now;
 		if (Compatible && !Casting() && Player->CurrentClip==Player->Idle && Config.Animation!=Player->Idle &&
-			Config.Animation!=Player->Dash && Config.Animation!=Player->Walk && Config.Animation!=Player->Run)
+			Config.Animation!=Player->Dash && Config.Animation!=Player->Walk && Config.Animation!=Player->Jog && Config.Animation!=Player->Run)
 		{
 			Player->CurrentClip = Config.Animation;
 			Mesh->PlayAnimation(Config.Animation,false);
@@ -96,6 +107,18 @@ void UPlayerSkills::Use(int32 Slot)
 		return;
 	}
 
+	if (!Player->CoffeeCup)
+	{
+		auto* Cup=NewObject<USkeletalMeshComponent>(Player);
+		Cup->SetupAttachment(Mesh);
+		Cup->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Cup->SetGenerateOverlapEvents(false);
+		Cup->SetCanEverAffectNavigation(false);
+		Cup->SetVisibility(false);
+		Cup->RegisterComponent();
+		Cup->SetLeaderPoseComponent(Mesh);
+		Player->CoffeeCup=Cup;
+	}
 	CastSpec = Config;
 	CastStart = Now;
 	CastSlot = Slot;
@@ -105,7 +128,7 @@ void UPlayerSkills::Use(int32 Slot)
 	Player->GetCharacterMovement()->StopMovementImmediately();
 	Player->bRunning = false;
 	BeforeCast = Player->CurrentClip;
-	BeforePosition = Mesh->GetPosition();
+	BeforePosition = UStrideBlendInstance::Position(Mesh);
 	if (Compatible)
 	{
 		Mesh->SetAnimInstanceClass(UAnimSequencerInstance::StaticClass());
@@ -140,15 +163,25 @@ void UPlayerSkills::AdvanceDrink(float Elapsed)
 void UPlayerSkills::Interrupt()
 {
 	if (!Casting()) return;
-	AdvanceDrink(GetWorld()->GetTimeSeconds()-CastStart);
+	if (!Sweeping()) AdvanceDrink(GetWorld()->GetTimeSeconds()-CastStart);
 	FinishCast();
 }
 
 void UPlayerSkills::FinishCast()
 {
+	if (Sweeping())
+	{
+		SweepHits.Reset();
+		Player->WeaponEffects->EndSwing();
+		Player->GetCharacterMovement()->bOrientRotationToMovement=true;
+		Player->GetCharacterMovement()->StopMovementImmediately();
+	}
+	else
+	{
+		if (Player->CoffeeCup) Player->CoffeeCup->SetVisibility(false);
+		Player->CombatAudio->FinishCoffee();
+	}
 	CastSlot = INDEX_NONE;
-	Player->CoffeeCup->SetVisibility(false);
-	Player->CombatAudio->FinishCoffee();
 	auto* Mesh = Player->GetMesh();
 	Mesh->SetAnimInstanceClass(nullptr);
 	Player->CurrentClip = Player->Idle;
@@ -162,7 +195,7 @@ void UPlayerSkills::FinishBuff()
 	BuffSlot = INDEX_NONE;
 	for (auto& Ghost : Ghosts) Ghost->SetVisibility(false);
 	for (double& Time : GhostTimes) Time = -1;
-	Player->WeaponEffects->SetSkillVisuals(bEnableVisuals && Casting() && Player->CoffeeCup->IsVisible(),false,false);
+	Player->WeaponEffects->SetSkillVisuals(bEnableVisuals && Casting() && !Sweeping() && Player->CoffeeCup && Player->CoffeeCup->IsVisible(),false,false);
 }
 
 void UPlayerSkills::ResetSkills()
@@ -178,6 +211,7 @@ void UPlayerSkills::Update()
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (BuffSlot!=INDEX_NONE && !Awakened()) FinishBuff();
 	if (Awakened()) UpdateGhosts(Now);
+	if (Sweeping()) { UpdateSweep(); return; }
 	const float T = float(Now-CastStart);
 	if (Casting())
 	{
@@ -194,7 +228,7 @@ void UPlayerSkills::Update()
 		}
 	}
 	const bool Heal = Casting() && T>=CastSpec.DrinkStart && T<CastSpec.DrinkEnd && Player->Health<Player->MaxHealth;
-	Player->WeaponEffects->SetSkillVisuals(bEnableVisuals && Casting() && Player->CoffeeCup->IsVisible(),
+	Player->WeaponEffects->SetSkillVisuals(bEnableVisuals && Casting() && !Sweeping() && Player->CoffeeCup && Player->CoffeeCup->IsVisible(),
 		bEnableVisuals && Heal,bEnableVisuals && Awakened());
 }
 

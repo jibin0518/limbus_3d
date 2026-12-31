@@ -3,8 +3,11 @@
 
 #include "limbusCharacter.h"
 #include "PlayerSkills.h"
+#include "EnemyStagger.h"
 #include "CombatAudio.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
+#include "StrikeAnimInstance.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Kismet/GameplayStatics.h"
@@ -26,20 +29,15 @@
 
 AlimbusCharacter::AlimbusCharacter()
 {
+	Stagger=CreateDefaultSubobject<UEnemyStagger>(TEXT("Stagger"));
+	Keywords = CreateDefaultSubobject<UCombatKeywords>(TEXT("Keywords"));
+	Clan = CreateDefaultSubobject<UBladeClan>(TEXT("BladeClan"));
 	Skills = CreateDefaultSubobject<UPlayerSkills>(TEXT("PlayerSkills"));
 	CombatAudio = CreateDefaultSubobject<UCombatAudio>(TEXT("CombatAudio"));
 	CombatAudio->ConfigurePlayer();
-	CoffeeCup = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("CoffeeCup"));
-	CoffeeCup->SetupAttachment(GetMesh());
-	CoffeeCup->SetRelativeTransform(FTransform::Identity);
-	CoffeeCup->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	CoffeeCup->SetGenerateOverlapEvents(false);
-	CoffeeCup->SetSimulatePhysics(false);
-	CoffeeCup->SetVisibility(false);
-	CoffeeCup->SetCanEverAffectNavigation(false);
 	CombatFeedback = CreateDefaultSubobject<UCombatFeedbackComponent>(TEXT("CombatFeedback"));
 	WeaponEffects = CreateDefaultSubobject<UWeaponEffectsComponent>(TEXT("WeaponEffects"));
-	StrikeStyles = {{EWeaponContact::Slash,7.f}, {EWeaponContact::Slash,7.f}, {EWeaponContact::Slash,24.f}};
+	StrikeStyles = {{20.f,EWeaponContact::Slash,7.f}, {20.f,EWeaponContact::Slash,7.f}, {30.f,EWeaponContact::Slash,24.f}};
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
 		
@@ -73,42 +71,50 @@ AlimbusCharacter::AlimbusCharacter()
 	FollowCamera->bUsePawnControlRotation = false;
 
 	PrimaryActorTick.bCanEverTick = true;
-	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Model(TEXT("/Game/Player/Grip/SK_Stickman_Grip"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> IdleAsset(TEXT("/Game/Player/A_Idle_Longsword"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> WalkAsset(TEXT("/Game/Player/A_Walk_Longsword"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> RunAsset(TEXT("/Game/Player/A_Run_Longsword"));
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Model(TEXT("/Game/GripPack/Player/SK_Stickman_Slant_Grip11"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> IdleAsset(TEXT("/Game/GripPack/Player/A_Idle_Longsword_Slant"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> WalkAsset(TEXT("/Game/GripPack/Player/v39/A_Walk_Longsword_Slant_v39"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> RunAsset(TEXT("/Game/GripPack/Player/v39/A_Run_Longsword_Slant_v39"));
 	PlayerMesh = Model.Object;
 	Idle = IdleAsset.Object;
 	Walk = WalkAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> JogAsset(TEXT("/Game/GripPack/Player/v39/A_Jog_Longsword_Slant_v39"));
+	Jog = JogAsset.Object;
 	Run = RunAsset.Object;
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> DashAsset(TEXT("/Game/Player/A_Dash_SinglePush"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> DashAsset(TEXT("/Game/GripPack/Player/A_Dash_SinglePush_Slant"));
 	Dash = DashAsset.Object;
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> First(TEXT("/Game/Player/JumpCombo/A_Longsword_Strike01_Slant"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Second(TEXT("/Game/Player/JumpCombo/A_Longsword_Strike02_Slant"));
-	static ConstructorHelpers::FObjectFinder<UAnimSequence> Third(TEXT("/Game/Player/JumpCombo/A_Longsword_Strike03_Slant"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> First(TEXT("/Game/GripPack/Player/A_Longsword_Strike01_Slant"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Second(TEXT("/Game/GripPack/Player/A_Longsword_Strike02_Slant"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> Third(TEXT("/Game/GripPack/Player/A_Longsword_Strike03_Slant"));
 	Strikes = {First.Object, Second.Object, Third.Object};
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Blade(TEXT("/Game/Player/SM_ChainBlade"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Blade(TEXT("/Game/GripPack/Player/SM_Longsword"));
 	Sword = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Sword"));
 	Sword->SetupAttachment(GetMesh(), TEXT("weapon_r"));
 	Sword->SetStaticMesh(Blade.Object);
-	// The preview blade uses meters, while the character uses centimeters.
-	Sword->SetRelativeScale3D(FVector(100.f));
+	// The supplied blade is in cm and its local +X points down weapon_r -Y.
+	Sword->SetRelativeRotation(FRotator(0,-90,0));
 	Sword->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 void AlimbusCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	Keywords->BindVitals([this]{return Health;},[this]{return MaxHealth;},[this]{EnterStagger();});
+	Keywords->SetWeapon(Sword,FVector(13,0,0),FVector(104.7,0,0));
 	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanJump = false;
 	GetCharacterMovement()->JumpZVelocity = 0.f;
-	if (!ensure(PlayerMesh && Idle && Walk && Run)) return;
+	if (!ensure(PlayerMesh && Idle && Walk && Jog && Run)) return;
 
 	// Override the template Blueprint's mannequin and animation class together.
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	GetMesh()->SetAnimInstanceClass(nullptr);
 	GetMesh()->SetSkeletalMesh(PlayerMesh);
 	Health = MaxHealth;
-	CoffeeCup->SetLeaderPoseComponent(GetMesh());
+	if (IsDefaultIdentity())
+	{
+		Stagger->bEnabled=false;
+		Stagger->Thresholds.Reset();
+	}
 	GetMesh()->SetRelativeLocationAndRotation(
 		FVector(0, 0, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()), FRotator(0, -90, 0));
 	CurrentClip = Idle;
@@ -134,23 +140,83 @@ void AlimbusCharacter::BeginPlay()
 	StartPose = GetActorTransform();
 }
 
+bool AlimbusCharacter::IsDefaultIdentity() const
+{
+	return TrainingPlayer() && (!Clan || !Clan->Active());
+}
+
+bool AlimbusCharacter::TrainingPlayer() const
+{
+	// Only the existing default Blueprint gets the training controls and damage reduction.
+	static const FName DefaultPath(TEXT("/Game/ThirdPerson/Blueprints/BP_ThirdPersonCharacter"));
+	return GetClass()->GetOutermost()->GetFName()==DefaultPath;
+}
+
+bool AlimbusCharacter::Stunned() const { return Stagger && Stagger->Active(); }
+
+void AlimbusCharacter::EnterStagger()
+{
+	if (Health<=0 || bInReaction) return;
+	if (Clan->Busy()) Clan->Cancel();
+	Skills->Interrupt();
+	WeaponEffects->EndSwing();
+	CombatAudio->StopSteps();
+	StrikeIndex=INDEX_NONE;
+	Clan->Unhold();
+	QueuedHits=0;
+	HitActors.Reset();
+	bRunning=false;
+	if (CurrentClip==Dash) LastDashEnd=GetWorld()->GetTimeSeconds();
+	auto* MoveComp=GetCharacterMovement();
+	MoveComp->RemoveRootMotionSource(TEXT("ForwardDash"));
+	MoveComp->bOrientRotationToMovement=true;
+	MoveComp->StopMovementImmediately();
+	ConsumeMovementInputVector();
+	bInReaction=true;
+	RestRotation=GetMesh()->GetRelativeRotation();
+	CurrentClip=Stagger->Reaction ? Stagger->Reaction.Get() : Idle.Get();
+	GetMesh()->PlayAnimation(CurrentClip,false);
+	GetMesh()->SetPlayRate(1);
+	if (!Stagger->Reaction) GetMesh()->SetRelativeRotation(RestRotation+FRotator(0,0,-16));
+}
+
+void AlimbusCharacter::FinishStagger()
+{
+	if (!bInReaction) return;
+	bInReaction=false;
+	Stagger->Release(GetMesh());
+	GetMesh()->SetRelativeRotation(RestRotation);
+	CurrentClip=Idle;
+	GetMesh()->PlayAnimation(Idle,true);
+	GetMesh()->SetPlayRate(1);
+}
+
 float AlimbusCharacter::TakeDamage(float Damage, const FDamageEvent& Event, AController* Attacker, AActor* Source)
 {
 	if (Health <= 0 || Damage <= 0) return 0;
-	const float Received = Super::TakeDamage(Damage, Event, Attacker, Source);
+	const float Accepted = Super::TakeDamage(Damage, Event, Attacker, Source);
+	const float Before=Health;
+	const float Received = CombatDamage::Resolve(Event,Accepted,Defense,Stunned()?Stagger->DamageMultiplier:1.f,Source,this,Keywords->Incoming*(1+Keywords->Vulnerability())*(Clan->Guard()?1-FMath::Clamp(Clan->Reduction,0.f,1.f):1.f));
 	if (Received > 0.f)
 	{
+		FCombatNumber::Add(DamageNumbers,GetWorld()->GetTimeSeconds(),Received,Stunned(),CombatDamage::Contact(Event));
 		Skills->Interrupt();
 		CombatAudio->StopSteps();
 	}
 	Health = FMath::Max(0.f, Health - Received);
+	if (Health<=0 && Clan->Active()) Clan->Cancel();
+	else if (Before>Health && Clan->Busy()) Clan->Received(Before-Health);
 	UE_LOG(LogTemp, Verbose, TEXT("Player HP %.0f"), Health);
 	if (Health <= 0)
 	{
+		FinishStagger();
+		Stagger->Release(GetMesh());
+		Keywords->ResetAll();
 		CombatAudio->Died();
 		Skills->ResetSkills();
 		WeaponEffects->EndSwing();
 		StrikeIndex = INDEX_NONE;
+		Clan->Unhold();
 		QueuedHits = 0;
 		bRunning = false;
 		GetCharacterMovement()->RemoveRootMotionSource(TEXT("ForwardDash"));
@@ -161,6 +227,7 @@ float AlimbusCharacter::TakeDamage(float Damage, const FDamageEvent& Event, ACon
 		GetMesh()->SetPlayRate(1.f);
 		RespawnDelay = 2.f;
 	}
+	else if (Stagger->Crossed(Before,Health,MaxHealth,Source)) EnterStagger();
 	return Received;
 }
 
@@ -174,6 +241,17 @@ void AlimbusCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	Skills->Update();
+	if (Clan->Busy())
+	{
+		if (!CombatFeedback->IsStopped() || Clan->Guard()) Clan->Update();
+		return;
+	}
+	if (Stunned())
+	{
+		if (CurrentClip) Stagger->UpdatePose(GetMesh(),CurrentClip->GetPlayLength());
+		return;
+	}
+	FinishStagger();
 	if (!CurrentClip || Skills->Casting() || CombatFeedback->IsStopped()) return;
 	if (Health <= 0)
 	{
@@ -181,6 +259,7 @@ void AlimbusCharacter::Tick(float DeltaSeconds)
 		if (RespawnDelay <= 0 && TeleportTo(StartPose.GetLocation(), StartPose.Rotator()))
 		{
 			Health = MaxHealth;
+			Stagger->ResetLife(GetMesh());
 			Skills->ResetSkills();
 			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 		}
@@ -189,23 +268,26 @@ void AlimbusCharacter::Tick(float DeltaSeconds)
 
 	if (StrikeIndex != INDEX_NONE)
 	{
-		// Chain_Timing.csv uses zero-based frames at 30 fps.
+		// Grip v11: Strike02 and Strike03 start in the preceding clip's frame-30 pose.
 		const float Rate = AttackSpeed * Skills->AttackFactor();
 		if (!FMath::IsNearlyEqual(GetMesh()->GetPlayRate(), Rate))
 			GetMesh()->SetPlayRate(Rate);
-		constexpr float HitFrames[] = {18, 11, 41};
-		constexpr float ChainFrames[] = {25, 22};
+		constexpr float HitFrames[] = {21, 21, 19};
+		constexpr float ChainTime = 30.f / 30.f;
 		const float Position = GetMesh()->GetPosition();
 		TraceBlade(Position, HitFrames[StrikeIndex] / 30.f);
 		if (CombatFeedback->IsStopped()) return;
-		if (QueuedHits > 0 && StrikeIndex < 2 && Position >= ChainFrames[StrikeIndex] / 30.f)
+		if ((QueuedHits > 0 || Clan->Holding()) && StrikeIndex+1 < Strikes.Num() && Position+KINDA_SMALL_NUMBER >= ChainTime)
 		{
-			--QueuedHits;
+			if (QueuedHits > 0) --QueuedHits;
 			StartStrike(StrikeIndex + 1);
 			return;
 		}
 		if (Position < CurrentClip->GetPlayLength() - KINDA_SMALL_NUMBER) return;
 		StrikeIndex = INDEX_NONE;
+		QueuedHits = 0;
+		Clan->Unhold();
+		WeaponEffects->EndSwing();
 		GetMesh()->SetPlayRate(1.f);
 	}
 
@@ -219,31 +301,22 @@ void AlimbusCharacter::Tick(float DeltaSeconds)
 		bRunning = !Input.IsNearlyZero();
 		if (GetCharacterMovement()->IsMovingOnGround())
 		{
-			GetCharacterMovement()->Velocity = Input * RunSpeed * Skills->MoveFactor();
+			GetCharacterMovement()->Velocity = Input * RunSpeed * Skills->MoveFactor()*(1.f-Keywords->Slow());
 		}
 	}
 	if (Input.IsNearlyZero()) bRunning = false;
-	GetCharacterMovement()->MaxWalkSpeed = (bRunning ? RunSpeed : WalkSpeed) * Skills->MoveFactor();
+	GetCharacterMovement()->MaxWalkSpeed = (bRunning ? RunSpeed : WalkSpeed) * Skills->MoveFactor()*(1.f-Keywords->Slow());
 	const float Speed = GetVelocity().Size2D();
 	if (Skills->PlayingIntro() && Speed < 5.f && GetMesh()->GetPosition() < CurrentClip->GetPlayLength() - KINDA_SMALL_NUMBER) return;
-	UAnimSequence* Next = Speed < 5.f ? Idle.Get() : (bRunning ? Run.Get() : Walk.Get());
-	if (Next != CurrentClip)
-	{
-		CurrentClip = Next;
-		GetMesh()->PlayAnimation(CurrentClip, true);
-	}
-	const float LocomotionRate = Next == Idle ? 1.f : Skills->MoveFactor();
-	if (!FMath::IsNearlyEqual(GetMesh()->GetPlayRate(), LocomotionRate)) GetMesh()->SetPlayRate(LocomotionRate);
-	if (Next==Walk || Next==Run) CombatAudio->UpdateSteps(Next,GetMesh()->GetPosition(),Next==Run);
-	else CombatAudio->StopSteps();
+	Clan->Locomotion(Speed);
 }
 
-void AlimbusCharacter::UseE() { Skills->Use(0); }
-void AlimbusCharacter::UseR() { Skills->Use(1); }
+void AlimbusCharacter::UseE() { if (Clan->Active()) Clan->Skill(0); else Skills->Use(0); }
+void AlimbusCharacter::UseR() { if (Clan->Active()) Clan->Skill(1); else Skills->Use(1); }
 
 bool AlimbusCharacter::IsMoveInputIgnored() const
 {
-	return (Skills && Skills->Casting()) || Super::IsMoveInputIgnored();
+	return (Clan && Clan->Busy()) || Stunned() || (Skills && Skills->Casting()) || Super::IsMoveInputIgnored();
 }
 
 void AlimbusCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -251,6 +324,13 @@ void AlimbusCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 	// Set up action bindings
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent)) {
 		
+		Keywords->BindKeys(PlayerInputComponent);
+		PlayerInputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, Clan.Get(), &UBladeClan::Hold);
+		PlayerInputComponent->BindKey(EKeys::RightMouseButton, IE_Released, Clan.Get(), &UBladeClan::Unhold);
+		PlayerInputComponent->BindKey(EKeys::R, IE_Released, Clan.Get(), &UBladeClan::ReleaseR);
+#if (UE_BUILD_DEVELOPMENT || WITH_EDITOR) && !UE_BUILD_SHIPPING
+		PlayerInputComponent->BindKey(EKeys::Tab, IE_Pressed, Clan.Get(), &UBladeClan::ToggleCursor);
+#endif
 		PlayerInputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AlimbusCharacter::Attack);
 		PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &AlimbusCharacter::UseE);
 		PlayerInputComponent->BindKey(EKeys::R, IE_Pressed, this, &AlimbusCharacter::UseR);
@@ -291,7 +371,7 @@ void AlimbusCharacter::Look(const FInputActionValue& Value)
 
 void AlimbusCharacter::DoMove(float Right, float Forward)
 {
-	if (Health <= 0 || Skills->Casting() || StrikeIndex != INDEX_NONE || CombatFeedback->IsStopped()) return;
+	if (Clan->Busy() || Stunned() || Health <= 0 || Skills->Casting() || StrikeIndex != INDEX_NONE || CombatFeedback->IsStopped()) return;
 	if (GetController() != nullptr)
 	{
 		// find out which way is forward
@@ -324,8 +404,8 @@ void AlimbusCharacter::StartDash()
 {
 	auto* Movement = GetCharacterMovement();
 	if (LastDashEnd >= 0.0 && GetWorld()->GetTimeSeconds() - LastDashEnd < DashCooldown) return;
-	if (!CurrentClip || !Dash || CurrentClip == Dash || Health <= 0 ||
-		(CombatFeedback->IsStopped() && StrikeIndex == INDEX_NONE) ||
+	if (Stunned() || !CurrentClip || !Dash || CurrentClip == Dash || Health <= 0 ||
+		!Clan->CanDash() || (CombatFeedback->IsStopped() && StrikeIndex == INDEX_NONE && !Clan->Busy()) ||
 		!Movement->IsMovingOnGround() || Dash->GetPlayLength() <= 0.f) return;
 
 	// Keep steering input available for the transition, but lock the dash heading.
@@ -335,12 +415,14 @@ void AlimbusCharacter::StartDash()
 	const float DashSpeed = RunSpeed * DashSpeedMultiplier;
 	if (DashSpeed <= 0.f || DashDistance <= 0.f) return;
 	Skills->Interrupt();
+	if (Clan->Busy()) {CombatFeedback->ReleaseStop(); Clan->Cancel();}
 	// Only cancel once the dash has passed all eligibility checks.
 	if (StrikeIndex != INDEX_NONE)
 	{
 		CombatFeedback->ReleaseStop();
 		WeaponEffects->EndSwing();
 		StrikeIndex = INDEX_NONE;
+		Clan->Unhold();
 		QueuedHits = 0;
 		HitActors.Reset();
 		PreviousPosition = 0.f;
@@ -362,6 +444,7 @@ void AlimbusCharacter::StartDash()
 	Motion->FinishVelocityParams.ClampVelocity = RunSpeed;
 	Movement->ApplyRootMotionSource(Motion);
 	Movement->bOrientRotationToMovement = false;
+	if (Clan->Active()) Clan->SelectDash();
 	bRunning = false;
 	CurrentClip = Dash;
 	CombatAudio->Dashed();
@@ -371,7 +454,9 @@ void AlimbusCharacter::StartDash()
 
 void AlimbusCharacter::Attack()
 {
-	if (!CurrentClip || Skills->Casting() || CurrentClip == Dash || Health <= 0 || !GetCharacterMovement()->IsMovingOnGround()) return;
+	if (Clan->Mouse) return;
+	if (Clan->Active()) {Clan->Left();return;}
+	if (Stunned() || !CurrentClip || Skills->Casting() || CurrentClip == Dash || Health <= 0 || !GetCharacterMovement()->IsMovingOnGround()) return;
 	if (StrikeIndex != INDEX_NONE)
 	{
 		QueuedHits = FMath::Min(QueuedHits + 1, 2 - StrikeIndex);
@@ -390,66 +475,100 @@ void AlimbusCharacter::StartStrike(int32 Index)
 	WeaponEffects->EndSwing();
 	// Sample on the actual combo transition, even if the input was queued earlier.
 	SetActorRotation(FRotator(0, GetControlRotation().Yaw, 0));
+	Keywords->BeginStrike();
+	if (Stunned() || Health<=0) return;
 	StrikeIndex = Index;
 	CombatAudio->BeginSwing();
 	bStrikeConnected = false;
 	HitActors.Reset();
-	PreviousBlade = Sword->GetComponentTransform();
 	PreviousPosition = 0.f;
 	CurrentClip = Strikes[Index];
-	GetMesh()->PlayAnimation(CurrentClip, false);
-	GetMesh()->SetPlayRate(AttackSpeed * Skills->AttackFactor());
+	UStrikeAnimInstance::Start(GetMesh(), CurrentClip, AttackSpeed * Skills->AttackFactor(), Index == 0 ? 8.f : 0.f, Idle);
 }
 
+
+// Sample the authored skeleton in local clip time, even across a skipped window.
+FTransform AlimbusCharacter::BladePose(float Frame,const FTransform& World,bool bLockStep) const
+{
+	const auto* A=CurrentClip;
+	const auto& Ref=A->GetSkeleton()->GetReferenceSkeleton();
+	FTransform Out=FTransform::Identity;
+	const FAnimExtractContext Context(double(Frame)/30.,false);
+	for (int32 I=Ref.FindBoneIndex(TEXT("weapon_r"));I!=INDEX_NONE;I=Ref.GetParentIndex(I))
+	{
+		FTransform Local;
+		A->GetBoneTransform(Local,FSkeletonPoseBoneIndex(I),Context,false);
+		// The step root is locked in the rendered pose and already applied to the capsule.
+		if (I==0 && bLockStep)
+			Local.SetTranslation(FVector::ZeroVector);
+		Out*=Local;
+	}
+	return Out*World;
+}
 
 void AlimbusCharacter::TraceBlade(float Position, float HitTime)
 {
 	CombatAudio->Swing(StrikeIndex,0,Position,HitTime,GetMesh()->GetPlayRate());
-	const FTransform Blade = Sword->GetComponentTransform();
 	const ECombatImpact Impacts[] = {FirstImpact, SecondImpact, FinisherImpact};
 	const ECombatImpact Kind = Impacts[StrikeIndex];
-	const FStrikeStyle& Style = StrikeStyles[StrikeIndex];
-	WeaponEffects->SampleSwing(Style, StrikeIndex, PreviousPosition, Position, HitTime,
-		PreviousBlade, Blade, FVector(0,-.13,0), FVector(0,-1.02,0), Kind != ECombatImpact::Normal);
-	// Clip the swept interval to the swing, excluding wind-up and recovery.
-	const float Start = FMath::Max(PreviousPosition, HitTime - 0.14f);
-	const float End = FMath::Min(Position, HitTime + 0.14f);
-	if (End > Start)
+	FStrikeStyle Style = StrikeStyles[StrikeIndex];
+	Style.Contact=Keywords->Type(Style.Contact);
+	const float From = PreviousPosition;
+	PreviousPosition = Position;
+	const float Start = FMath::Max(From, HitTime - .14f);
+	const float End = FMath::Min(Position, HitTime + .14f);
+	const float BeginTrail = FMath::Max(From, HitTime - FMath::Max(.14f,Style.Lead));
+	const float EndTrail = FMath::Min(Position, HitTime + FMath::Max(.14f,Style.Follow));
+	if (EndTrail <= BeginTrail) return;
+
+	// Evaluate the mounted longsword along its actual arc, including when the
+	// attack speed or a slow game frame skips several source samples.
+	const FTransform World = GetMesh()->GetComponentTransform();
+	auto At = [&](float Time) { return Sword->GetRelativeTransform() * BladePose(Time*30.f,World,false); };
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(BladeSweep), false, this);
+	const FCollisionObjectQueryParams Objects(ECC_Pawn);
+	TArray<FHitResult> Contacts;
+	FTransform Before = At(BeginTrail);
+	for (float T=BeginTrail; T<EndTrail;)
 	{
-		const float Duration = Position - PreviousPosition;
-		const float From = (Start - PreviousPosition) / Duration;
-		const float To = (End - PreviousPosition) / Duration;
-		FCollisionQueryParams Query(SCENE_QUERY_STAT(BladeSweep), false, this);
-		const FCollisionObjectQueryParams Objects(ECC_Pawn);
-		TArray<FHitResult> Contacts;
-		// The blade extends down local -Y from the guard to the tip.
-		for (int32 Sample = 0; Sample <= 16; ++Sample)
+		const float Next=FMath::Min(EndTrail,T+1.f/60.f);
+		const FTransform After=At(Next);
+		WeaponEffects->SampleSwing(Style, StrikeIndex, T, Next, HitTime,
+			Before, After, FVector(13,0,0), FVector(104.7,0,0), Kind != ECombatImpact::Normal);
+		if (Start<End && T<End && Next>Start)
 		{
-			const FVector Point(0, -FMath::Lerp(0.13, 1.02, Sample / 16.0), 0);
-			const FVector A = PreviousBlade.TransformPosition(Point);
-			const FVector B = Blade.TransformPosition(Point);
-			GetWorld()->SweepMultiByObjectType(Contacts, FMath::Lerp(A, B, From), FMath::Lerp(A, B, To),
-				FQuat::Identity, Objects, FCollisionShape::MakeSphere(3.5f), Query);
-			for (const FHitResult& Contact : Contacts)
+			const float Lo=(FMath::Max(Start,T)-T)/(Next-T);
+			const float Hi=(FMath::Min(End,Next)-T)/(Next-T);
+			for (int32 Sample = 0; Sample <= 16; ++Sample)
 			{
-				AActor* Target = Contact.GetActor();
-				if (!IsValid(Target) || HitActors.Contains(Target)) continue;
-				FCollisionQueryParams Sight(SCENE_QUERY_STAT(BladeVisibility), false, this);
-				Sight.AddIgnoredActor(Target);
-				if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Contact.ImpactPoint, ECC_Visibility, Sight)) continue;
-				HitActors.Add(Target);
-				const FVector Direction = (B - A).GetSafeNormal();
-				const float Applied = UGameplayStatics::ApplyPointDamage(Target, (StrikeIndex == 2 ? 30.f : 20.f) * Skills->DamageFactor(),
-					Direction, Contact, GetController(), this, nullptr);
-				if (Applied > 0.f)
+				const FVector Point(FMath::Lerp(13.,104.7,Sample / 16.0),0,0);
+				const FVector A = Before.TransformPosition(Point);
+				const FVector B = After.TransformPosition(Point);
+				GetWorld()->SweepMultiByObjectType(Contacts, FMath::Lerp(A, B, Lo), FMath::Lerp(A, B, Hi),
+					FQuat::Identity, Objects, FCollisionShape::MakeSphere(3.5f), Query);
+				for (const FHitResult& Contact : Contacts)
 				{
-					WeaponEffects->Impact(Style, Contact.ImpactPoint, Direction, Kind != ECombatImpact::Normal);
-					CombatFeedback->ConfirmHit(Target, Kind, Direction, Style.PushCm, !bStrikeConnected);
-					bStrikeConnected = true;
+					AActor* Target = Contact.GetActor();
+					if (!IsValid(Target) || HitActors.Contains(Target)) continue;
+					FCollisionQueryParams Sight(SCENE_QUERY_STAT(BladeVisibility), false, this);
+					Sight.AddIgnoredActor(Target);
+					if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Contact.ImpactPoint, ECC_Visibility, Sight)) continue;
+					HitActors.Add(Target);
+					const FVector Direction = (B - A).GetSafeNormal();
+					const float Applied = CombatDamage::Apply(Target,Style,Skills->DamageFactor(),
+						GetController(),this,&Contact,Direction);
+					if (Applied > 0.f)
+					{
+						WeaponEffects->Impact(Style, Contact.ImpactPoint, Direction, Kind != ECombatImpact::Normal);
+						CombatAudio->LandHit();
+						CombatFeedback->ConfirmHit(Target, Kind, Direction, Style.PushCm, !bStrikeConnected);
+						bStrikeConnected = true;
+					}
 				}
 			}
 		}
+		Before=After;
+		T=Next;
 	}
-	PreviousBlade = Blade;
-	PreviousPosition = Position;
+	if (Position>=HitTime+Style.Follow) WeaponEffects->EndSwing();
 }

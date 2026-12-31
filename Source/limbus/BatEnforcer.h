@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "EnemyStagger.h"
+#include "CombatKeywords.h"
 #include "CombatFeedbackComponent.h"
 #include "WeaponEffectsComponent.h"
 #include "BatEnforcer.generated.h"
@@ -13,8 +14,20 @@ class ABatEnforcer : public ACharacter
 	GENERATED_BODY()
 public:
 	ABatEnforcer();
+	UPROPERTY(VisibleAnywhere,Category="Combat")
+	TObjectPtr<UCombatKeywords> Keywords;
+	class UCombatAudio* GetCombatAudio() const { return CombatAudio.Get(); }
+	void EnterStagger();
+	void SetTrainingAI(bool Enabled);
+	void ParkTraining(bool Pause);
 	bool IsStaggered() const { return Stagger->Active(); }
 	const UEnemyStagger* GetStagger() const { return Stagger; }
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Defense")
+	FCombatDefense Defense;
+	const FStrikeStyle* GetStrikeStyle(int32 Index) const
+	{
+		return StrikeStyles.IsValidIndex(Index) ? &StrikeStyles[Index] : nullptr;
+	}
 	float GetHealth() const { return Health; }
 	float GetMaxHealth() const { return MaxHealth; }
 	virtual void BeginPlay() override;
@@ -51,6 +64,8 @@ private:
 
 	EAction Action = EAction::Idle;
 	bool bSlamNext = false;
+	bool bTrainingAI=true,bParked=false,bOldHidden=false,bOldCollision=false,bOldPause=false,bOldMove=false;
+	double ParkTime=0;
 	bool bContact[2] = {};
 	float Health = 100.f;
 	float Wait = 1.f;

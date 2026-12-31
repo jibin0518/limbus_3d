@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "CombatDamage.h"
 #include "WeaponEffectsComponent.generated.h"
 
 class UProceduralMeshComponent;
@@ -9,15 +10,12 @@ class UNiagaraComponent;
 class UNiagaraSystem;
 class UMaterialInterface;
 
-UENUM(BlueprintType)
-enum class EWeaponContact : uint8 { Slash, Pierce, Blunt };
-
 USTRUCT(BlueprintType)
-struct FStrikeStyle
+struct FStrikeStyle : public FCombatAttack
 {
 	GENERATED_BODY()
 	UPROPERTY(EditAnywhere, Category="Strike")
-	EWeaponContact Contact = EWeaponContact::Slash;
+	EWeaponContact ImpactVisualOverride = EWeaponContact::None;
 	UPROPERTY(EditAnywhere, Category="Strike", meta=(ClampMin="0", Units="cm"))
 	float PushCm = 7.f;
 	UPROPERTY(EditAnywhere, Category="Strike")
@@ -30,8 +28,9 @@ struct FStrikeStyle
 	float Scale = 1.f;
 
 	FStrikeStyle() = default;
-	FStrikeStyle(EWeaponContact Type, float Distance, bool Trail = true)
-		: Contact(Type), PushCm(Distance), bTrail(Trail) {}
+	FStrikeStyle(float Damage, EWeaponContact Type, float Distance, bool Trail = true,
+		EWeaponContact Visual = EWeaponContact::None)
+		: FCombatAttack(Damage, Type), ImpactVisualOverride(Visual), PushCm(Distance), bTrail(Trail) {}
 };
 
 UCLASS(ClassGroup=(Combat), meta=(BlueprintSpawnableComponent))
@@ -44,6 +43,8 @@ public:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Function) override;
 	void EndSwing();
+	void ClearBladeTrail(){ EndSwing(); History.Reset(); }
+	void ClearKeywordEffects();
 	void SampleSwing(const FStrikeStyle& Style, int32 Index, float Previous, float Position, float Center,
 		const FTransform& OldPose, const FTransform& Pose, FVector Base, FVector Tip, bool bHeavy);
 	void Impact(const FStrikeStyle& Style, FVector Point, FVector Direction, bool bHeavy);
@@ -98,7 +99,23 @@ public:
 	UPROPERTY(EditAnywhere, Category="Rendering")
 	TObjectPtr<UMaterialInterface> Ink;
 
+	void WeaponAura(int32 Id,UNiagaraSystem* System,FLinearColor Color,float Strength,USceneComponent* Weapon,FVector Base,FVector Tip,FName Socket);
+	void KeywordBurst(int32 Id,UNiagaraSystem* System,FLinearColor Color,float Size);
 private:
+	struct FKeywordEffect
+	{
+		int32 Id=0,Seed=0;
+		double Start=0;
+		float Size=1;
+		FLinearColor Color;
+		FVector Base,Tip,Center;
+		FName Socket;
+		TWeakObjectPtr<USceneComponent> Anchor;
+		TWeakObjectPtr<UNiagaraComponent> Trail;
+	};
+	TArray<FKeywordEffect> Effects;
+	void BeginKeyword(int32 Id,UNiagaraSystem* System,FLinearColor Color,float Size);
+	void DrawKeywords(double Now,FVector Eye);
 	bool bDrinking=false, bHealing=false, bRage=false;
 	double RageStart=0;
 	void DrawSkills(double Now, FVector Eye);
